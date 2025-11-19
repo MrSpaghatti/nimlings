@@ -1,9 +1,11 @@
+import sys
 import curses
 import re
-import tempfile
 from pathlib import Path
-import subprocess
-from engine import Engine
+import curses.textpad
+import tempfile
+
+from .engine import Engine
 class TUIApp:
     def __init__(self, engine):
         self.engine = engine
@@ -124,7 +126,52 @@ class TUIApp:
              self.editor_cx = max(0, min(line_len - 1 if line_len > 0 else 0, self.editor_cx))
 
     def run(self):
-        curses.wrapper(self._main_loop)
+        """Run the TUI with error handling."""
+        try:
+            curses.wrapper(self._main_loop)
+        except KeyboardInterrupt:
+            # User pressed Ctrl+C, exit cleanly
+            pass
+        except Exception as e:
+            # Show error in a curses-safe way
+            try:
+                curses.wrapper(self._show_error, str(e))
+            except:
+                # Curses failed, print to stderr
+                print(f"\n{'='*60}", file=sys.stderr)
+                print(f"ERROR: {e}", file=sys.stderr)
+                if hasattr(e, 'fix'):
+                    print(f"\n💡 How to fix: {e.fix}", file=sys.stderr)
+                print(f"{'='*60}\n", file=sys.stderr)
+                sys.exit(1)
+    
+    def _show_error(self, stdscr, error_msg):
+        """Display an error message in curses and wait for user to exit."""
+        stdscr.clear()
+        h, w = stdscr.getmaxyx()
+        
+        # Format error message
+        lines = ["ERROR:", ""] + error_msg.split('\n')
+        lines.append("")
+        lines.append("Press any key to exit...")
+        
+        # Draw centered box
+        box_h = min(len(lines) + 4, h - 2)
+        box_w = min(max(len(l) for l in lines) + 6, w - 4)
+        start_y = (h - box_h) // 2
+        start_x = (w - box_w) // 2
+        
+        win = curses.newwin(box_h, box_w, start_y, start_x)
+        win.box()
+        win.addstr(0, 2, " ERROR ", curses.A_REVERSE | curses.A_BOLD)
+        
+        for i, line in enumerate(lines[:box_h-2]):
+            if i + 1 >= box_h - 1: break
+            display = line[:box_w-4] if len(line) > box_w-4 else line
+            win.addstr(i + 1, 2, display)
+        
+        win.refresh()
+        stdscr.getch()  # Wait for any key
 
     def _main_loop(self, stdscr):
         self.stdscr = stdscr

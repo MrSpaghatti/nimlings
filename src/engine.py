@@ -8,7 +8,8 @@ import tempfile
 from pathlib import Path
 import shutil
 from typing import Tuple, Dict, Optional, Any
-from lessons import LESSONS
+from .lessons import LESSONS
+from .exceptions import NimNotFoundError, LessonNotFoundError, ConfigError
 
 # --- Configuration ---
 
@@ -28,7 +29,7 @@ class Engine:
         self.config_dir.mkdir(parents=True, exist_ok=True)
 
     def check_nim_installed(self):
-        """Exits if 'nim' command is not found."""
+        """Raises NimNotFoundError if 'nim' command is not found."""
         try:
             subprocess.run(
                 ["nim", "--version"],
@@ -38,8 +39,7 @@ class Engine:
                 encoding="utf-8",
             )
         except (subprocess.CalledProcessError, FileNotFoundError):
-            print("Hard to teach you Nim if you don't have it installed, genius. Go fix that.")
-            sys.exit(1)
+            raise NimNotFoundError()
 
     def load_progress(self) -> set:
         """Loads the set of completed lesson IDs from the progress file."""
@@ -47,18 +47,22 @@ class Engine:
             return set()
         try:
             with open(self.progress_file, "r", encoding="utf-8") as f:
-                return set(json.load(f))
-        except (json.JSONDecodeError, IOError):
-            return set()
+                data = json.load(f)
+                if not isinstance(data, list):
+                    raise ConfigError(str(self.progress_file), "invalid format (expected list)")
+                return set(data)
+        except json.JSONDecodeError:
+            raise ConfigError(str(self.progress_file), "corrupted (invalid JSON)")
+        except IOError as e:
+            raise ConfigError(str(self.progress_file), f"unreadable ({e})")
 
     def save_progress(self, completed_ids: set):
         """Saves the set of completed lesson IDs."""
         try:
             with open(self.progress_file, "w", encoding="utf-8") as f:
                 json.dump(list(completed_ids), f)
-        except IOError:
-            print(f"Fatal: Could not write progress to {self.progress_file}.")
-            sys.exit(1)
+        except IOError as e:
+            raise ConfigError(str(self.progress_file), f"unwritable ({e})")
 
     def load_state(self) -> dict:
         """Loads the user's last active lesson state."""
@@ -66,9 +70,14 @@ class Engine:
             return {}
         try:
             with open(self.state_file, "r", encoding="utf-8") as f:
-                return json.load(f)
-        except (json.JSONDecodeError, IOError):
-            return {}
+                data = json.load(f)
+                if not isinstance(data, dict):
+                    raise ConfigError(str(self.state_file), "invalid format (expected dict)")
+                return data
+        except json.JSONDecodeError:
+            raise ConfigError(str(self.state_file), "corrupted (invalid JSON)")
+        except IOError as e:
+            raise ConfigError(str(self.state_file), f"unreadable ({e})")
 
     def save_state(self, lesson_id: str):
         """Saves the user's last active lesson state."""
@@ -90,13 +99,13 @@ class Engine:
                     pass
         return files_removed
 
-    def get_lesson_by_id(self, lesson_id: str) -> Optional[Dict[str, Any]]:
-        """Finds a lesson by its ID."""
+    def get_lesson_by_id(self, lesson_id: str) -> Dict[str, Any]:
+        """Finds a lesson by its ID. Raises LessonNotFoundError if not found."""
         for module in self.lessons:
             for lesson in module["lessons"]:
                 if lesson["id"] == lesson_id:
                     return lesson
-        return None
+        raise LessonNotFoundError(lesson_id)
 
     def run_code(self, filepath: Path, args: list[str] | None = None, timeout: int = 5, project_files: dict[str, str] | None = None, compile_cmd: str = "c", project_root: Path | None = None, skip_run: bool = False, compiler_args: list[str] | None = None) -> subprocess.CompletedProcess:
         """
